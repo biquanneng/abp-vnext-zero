@@ -1,31 +1,23 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AbpZero.DbMigrations;
 using AbpZero.EntityFrameworkCore;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Cors;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.OpenApi.Models;
 using Volo.Abp;
 using Volo.Abp.AspNetCore.Mvc;
-using Volo.Abp.AspNetCore.Serilog;
-using Volo.Abp.Autofac;
+using Volo.Abp.AspNetCore.Mvc.AntiForgery;
 using Volo.Abp.Modularity;
-using Volo.Abp.Swashbuckle;
+using Volo.Abp.Security.Claims;
+using Volo.Abp.Shared.Hosting.AspNetCore;
+using Volo.Abp.Shared.Hosting.Microservices;
 using Volo.Abp.Threading;
 
 namespace AbpZero;
 
 [DependsOn(
+    typeof(AbpSharedHostingMicroservicesModule),
     typeof(AbpZeroApplicationModule),
-    typeof(AbpZeroEntityFrameworkCoreModule),
-    typeof(AbpZeroHttpApiModule),
-    typeof(AbpAutofacModule),
-    typeof(AbpAspNetCoreSerilogModule),
-    typeof(AbpSwashbuckleModule)
+    typeof(AbpZeroEntityFrameworkCoreModule)
 )]
 public class AbpZeroHttpApiHostModule : AbpModule
 {
@@ -38,54 +30,27 @@ public class AbpZeroHttpApiHostModule : AbpModule
             options.ConventionalControllers.Create(typeof(AbpZeroApplicationModule).Assembly, opt =>
             {
                 opt.RemoteServiceName = AbpZeroRemoteServiceConsts.RemoteServiceName;
-                opt.RootPath = AbpZeroRemoteServiceConsts.ModuleName;
+                opt.RootPath = AbpZeroRemoteServiceConsts.RootPath;
             });
         });
 
-        context.Services.AddAbpSwaggerGenWithOAuth(
-            configuration["AuthServer:Authority"]!,
-            new Dictionary<string, string>
-            {
-                { "AbpZero", "AbpZero API" }
-            },
-            options =>
-            {
-                options.SwaggerDoc("v1", new OpenApiInfo { Title = "AbpZero API", Version = "v1" });
-                options.DocInclusionPredicate((_, _) => true);
-                options.CustomSchemaIds(type => type.FullName);
-            });
+        JwtBearerConfigurationHelper.Configure(context, "AbpZero");
+        CorsConfigurationHelper.Configure(context);
 
-        context.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-            .AddJwtBearer(options =>
-            {
-                options.Authority = configuration["AuthServer:Authority"];
-                options.RequireHttpsMetadata = Convert.ToBoolean(configuration["AuthServer:RequireHttpsMetadata"]);
-                options.Audience = "AbpZero";
-            });
+#if DEBUG
+        SwaggerConfigurationHelper.Configure(context, "AbpZero");
+#endif
 
-        context.Services.AddCors(options =>
+        Configure<AbpAntiForgeryOptions>(options => options.AutoValidate = false);
+        context.Services.Configure<AbpClaimsPrincipalFactoryOptions>(options =>
         {
-            options.AddDefaultPolicy(builder =>
-            {
-                builder
-                    .WithOrigins(
-                        configuration["App:CorsOrigins"]!
-                            .Split(",", StringSplitOptions.RemoveEmptyEntries)
-                            .Select(o => o.RemovePostFix("/"))
-                            .ToArray()
-                    )
-                    .WithAbpExposedHeaders()
-                    .SetIsOriginAllowedToAllowWildcardSubdomains()
-                    .AllowAnyHeader()
-                    .AllowAnyMethod()
-                    .AllowCredentials();
-            });
+            options.IsDynamicClaimsEnabled = true;
+            options.RemoteRefreshUrl = configuration["AuthServer:Authority"] + options.RemoteRefreshUrl;
         });
     }
 
     public override void OnApplicationInitialization(ApplicationInitializationContext context)
     {
-        var configuration = context.GetConfiguration();
         var app = context.GetApplicationBuilder();
         var env = context.GetEnvironment();
 
@@ -102,17 +67,15 @@ public class AbpZeroHttpApiHostModule : AbpModule
         app.UseStaticFiles();
         app.UseRouting();
         app.UseCors();
+        app.UseDynamicClaims();
         app.UseAuthentication();
         app.UseAbpRequestLocalization();
         app.UseAuthorization();
+
+#if DEBUG
         app.UseSwagger();
-        app.UseAbpSwaggerUI(options =>
-        {
-            options.SwaggerEndpoint("/swagger/v1/swagger.json", "Support APP API");
-            options.OAuthClientId(configuration["AuthServer:SwaggerClientId"]);
-            options.OAuthClientSecret(configuration["AuthServer:SwaggerClientSecret"]);
-            options.OAuthScopes("AbpZero");
-        });
+        app.UseAbpSwaggerUI(options => { options.SwaggerEndpoint("/swagger/v1/swagger.json", "Support APP API"); });
+#endif
         app.UseUnitOfWork();
         app.UseAbpSerilogEnrichers();
         app.UseConfiguredEndpoints();

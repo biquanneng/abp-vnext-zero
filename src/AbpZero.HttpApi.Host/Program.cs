@@ -2,7 +2,7 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Hosting;
 using Serilog;
-using Serilog.Events;
+using Volo.Abp.Shared.Hosting.AspNetCore;
 
 namespace AbpZero;
 
@@ -10,21 +10,8 @@ public class Program
 {
     public static int Main(string[] args)
     {
-        const string logOutputTemplate = "[{Timestamp:HH:mm:ss} {Level:u3}] {RequestId:l} {Message:lj} {NewLine}{Exception}";
-        Log.Logger = new LoggerConfiguration()
-#if DEBUG
-            .MinimumLevel.Debug()
-#else
-                .MinimumLevel.Information()
-#endif
-            .MinimumLevel.Override("Microsoft", LogEventLevel.Information)
-            .Enrich.FromLogContext()
-            .WriteTo.Async(c => c.File("logs/*.log", rollingInterval: RollingInterval.Day, retainedFileCountLimit: 7, outputTemplate: logOutputTemplate))
-#if DEBUG
-            .WriteTo.Async(c => c.Console(outputTemplate: logOutputTemplate))
-#endif
-            .CreateLogger();
-
+        var assemblyName = typeof(Program).Assembly.GetName().Name ?? "KnowledgeBaseService";
+        SerilogConfigurationHelper.Configure(assemblyName);
         try
         {
             Log.Information("Starting web host");
@@ -46,7 +33,15 @@ public class Program
     {
         return Host.CreateDefaultBuilder(args)
             .AddAppSettingsSecretsJson()
-            .ConfigureWebHostDefaults(webBuilder => { webBuilder.UseStartup<Startup>(); })
+            .ConfigureWebHostDefaults(webBuilder =>
+            {
+                webBuilder.UseStartup<Startup>().ConfigureAppConfiguration((_, builder) =>
+                {
+                    AppsettingsHelper.ConfigurePublicConfig(builder);
+                    var configuration = builder.Build();
+                    webBuilder = webBuilder.UseUrls(configuration["App:SelfUrl"]!);
+                });
+            })
             .UseAutofac()
             .UseSerilog();
     }
