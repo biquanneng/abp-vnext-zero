@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: $(serviceName)-config
+  namespace: $(namespace)
+data:
+  appsettings.json: |-
+    {
+      "App": {
+        "SelfUrl": "http://[*]:80"
+      }
+    }

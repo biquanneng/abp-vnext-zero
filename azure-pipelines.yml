@@ -1,0 +1,64 @@
+trigger:
+  branches:
+    include:
+      - dev
+  tags:
+    include:
+      - v*
+  paths:
+    exclude:
+      - README.md
+      - docs/*
+      - AGENTS.md
+      - azure-pipelines.yml
+
+pool:
+  name: Default
+
+resources:
+  repositories:
+    - repository: pipelineTemplates
+      type: git
+      name: public/k8s-yaml
+
+parameters:
+  - name: deployToProd
+    displayName: "Deploy to prod"
+    type: boolean
+    default: false
+
+variables:
+  - group: feishu
+  - ${{ if eq(parameters.deployToProd, true) }}:
+      - name: deployToProdFlag
+        value: "true"
+  - ${{ if ne(parameters.deployToProd, true) }}:
+      - name: deployToProdFlag
+        value: "false"
+  - name: imageName
+    value: "$(System.TeamProject)-$(Build.Repository.Name)"
+  - name: serviceNameRaw
+    value: "$(Build.Repository.Name)"
+
+stages:
+  - template: azure-pipelines/templates/service-delivery-template.yml@pipelineTemplates
+    parameters:
+      imageName: "$(imageName)"
+      serviceNameRaw: "$(serviceNameRaw)"
+      testManifestType: kustomize
+      testManifestPath: manifests/overlays/test
+      prodManifestType: kustomize
+      prodManifestPath: manifests/overlays/prod
+      dockerfile: "**/Dockerfile"
+      buildContext: "$(Build.ArtifactStagingDirectory)"
+      packageSteps:
+        - task: Bash@3
+          displayName: "Publish .NET App"
+          inputs:
+            targetType: "inline"
+            workingDirectory: "src/EducationService.HttpApi.Host"
+            script: |
+              dotnet publish -c Release -o "$(Build.ArtifactStagingDirectory)/publish"
+          env:
+            HOME: /tmp
+            DOTNET_CLI_HOME: /tmp

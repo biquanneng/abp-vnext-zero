@@ -1,95 +1,258 @@
-﻿param($p)
+param(
+    [Parameter(Mandatory = $true, Position = 0)]
+    [ValidatePattern('^[A-Z][A-Za-z0-9]*$')]
+    [string]$ProjectName,
 
-# set output encoding
-$OutputEncoding = [Text.UTF8Encoding]::UTF8
+    [Parameter(Position = 1)]
+    [ValidatePattern('^$|^[A-Z][A-Za-z0-9]*$')]
+    [string]$CompanyName = ""
+)
 
-# company name placeholder 
-$oldCompanyName="AbpCompanyName"
-# your company name
-$newCompanyName=""
+$ErrorActionPreference = "Stop"
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
-# project name placeholder
-$oldProjectName="AbpZero"
-# your project name
-$newProjectName="$p"
+$oldCompanyName = "AbpCompanyName"
+$oldProjectName = "AbpZero"
 
-# file type
-$fileType="FileInfo"
-
-# directory type
-$dirType="DirectoryInfo"
-
-# copy 
-Write-Host 'Start copy folders...'
-if($newCompanyName -eq ""){
-$newRoot=$newProjectName
-}else{
-$newRoot=$newCompanyName+"."+$newProjectName
-}
-write-host "The New Project: $newRoot"
-
-mkdir $newRoot
-Copy-Item -Recurse .\src\ .\$newRoot\
-Copy-Item -Recurse .\test\ .\$newRoot\
-Copy-Item -Recurse .\etc\ .\$newRoot\
-Copy-Item AbpZero.sln .\$newRoot\
-Copy-Item .gitignore .\$newRoot\
-Copy-Item README.md .\$newRoot\
-Copy-Item add-migration.ps1 .\$newRoot\
-Copy-Item aremove-migration.ps1 .\$newRoot\
-Copy-Item Dockerfile .\$newRoot\
-Copy-Item .gitlab-ci.yml .\$newRoot\
-Copy-Item azure-pipelines.yml .\$newRoot\
-Copy-Item .gitignore .\$newRoot\
-Copy-Item .gitattributes .\$newRoot\
-Copy-Item .dockerignore .\$newRoot\
-
-# folders to deal with
-$srcFolder = (Get-Item -Path "./$newRoot/" -Verbose).FullName
-
-function Rename {
-	param (
-		$TargetFolder,
-		$PlaceHolderCompanyName,
-		$PlaceHolderProjectName,
-		$NewCompanyName,
-		$NewProjectName
-	)
-	# file extensions to deal with
-	$include=@("*.cs","*.cshtml","*.asax","*.ps1","*.ts","*.csproj","*.sln","*.xaml","*.json","*.js","*.xml","*.config","Dockerfile", "*.yml")
-
-	$elapsed = [System.Diagnostics.Stopwatch]::StartNew()
-
-	Write-Host "[$TargetFolder]Start rename folder..."
-	# rename folder
-	Ls $TargetFolder -Recurse | Where { $_.GetType().Name -eq $dirType -and ($_.Name.Contains($PlaceHolderCompanyName) -or $_.Name.Contains($PlaceHolderProjectName)) } | ForEach-Object{
-		Write-Host 'directory ' $_.FullName
-		$newDirectoryName=$_.Name.Replace($PlaceHolderCompanyName,$NewCompanyName).Replace($PlaceHolderProjectName,$NewProjectName)
-		Rename-Item $_.FullName $newDirectoryName
-	}
-	Write-Host "[$TargetFolder]End rename folder."
-	Write-Host '-------------------------------------------------------------'
-
-
-	# replace file content and rename file name
-	Write-Host "[$TargetFolder]Start replace file content and rename file name..."
-	Ls $TargetFolder -Include $include -Recurse | Where { $_.GetType().Name -eq $fileType} | ForEach-Object{
-		$fileText = Get-Content $_ -Raw -Encoding UTF8
-		if($fileText.Length -gt 0 -and ($fileText.contains($PlaceHolderCompanyName) -or $fileText.contains($PlaceHolderProjectName))){
-			$fileText.Replace($PlaceHolderCompanyName,$NewCompanyName).Replace($PlaceHolderProjectName,$NewProjectName) | Set-Content $_ -Encoding UTF8
-			Write-Host 'file(change text) ' $_.FullName
-		}
-		If($_.Name.contains($PlaceHolderCompanyName) -or $_.Name.contains($PlaceHolderProjectName)){
-			$newFileName=$_.Name.Replace($PlaceHolderCompanyName,$NewCompanyName).Replace($PlaceHolderProjectName,$NewProjectName)
-			Rename-Item $_.FullName $newFileName
-			Write-Host 'file(change name) ' $_.FullName
-		}
-	}
-	Write-Host "[$TargetFolder]End replace file content and rename file name."
-	Write-Host '-------------------------------------------------------------'
-
-	$elapsed.stop()
-	write-host "[$TargetFolder]Total Time Cost: $($elapsed.Elapsed.ToString())"
+$newRoot = if ([string]::IsNullOrWhiteSpace($CompanyName)) {
+    $ProjectName
+} else {
+    "$CompanyName.$ProjectName"
 }
 
-Rename -TargetFolder $srcFolder -PlaceHolderCompanyName $oldCompanyName -PlaceHolderProjectName $oldProjectName -NewCompanyName $newCompanyName -NewProjectName $newProjectName
+$sourceRoot = (Get-Location).Path
+$targetRoot = Join-Path $sourceRoot $newRoot
+
+$excludedNames = @(
+    ".git",
+    ".vs",
+    ".idea",
+    "bin",
+    "obj",
+    "node_modules",
+    ".DS_Store"
+)
+
+$textFileExtensions = @(
+    ".asax",
+    ".config",
+    ".cs",
+    ".cshtml",
+    ".csproj",
+    ".DotSettings",
+    ".json",
+    ".md",
+    ".props",
+    ".ps1",
+    ".sh",
+    ".sln",
+    ".targets",
+    ".ts",
+    ".xaml",
+    ".xml",
+    ".yml",
+    ".yaml"
+)
+
+$textFileNames = @(
+    ".dockerignore",
+    ".editorconfig",
+    ".gitattributes",
+    ".gitignore",
+    ".prettierrc",
+    "Dockerfile",
+    "LICENSE",
+    "NuGet.Config"
+)
+
+function Assert-TemplateInput {
+    if (Test-Path -LiteralPath $targetRoot) {
+        throw "Target folder already exists: $targetRoot"
+    }
+
+    $requiredItems = @(
+        "src",
+        "test",
+        "AbpZero.sln"
+    )
+
+    foreach ($item in $requiredItems) {
+        $path = Join-Path $sourceRoot $item
+        if (-not (Test-Path -LiteralPath $path)) {
+            throw "Required template item is missing: $item"
+        }
+    }
+}
+
+function Copy-TemplateDirectory {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RelativePath
+    )
+
+    $sourcePath = Join-Path $sourceRoot $RelativePath
+    if (-not (Test-Path -LiteralPath $sourcePath)) {
+        return
+    }
+
+    $destinationPath = Join-Path $targetRoot $RelativePath
+    New-Item -ItemType Directory -Path $destinationPath -Force | Out-Null
+    $sourceFullPath = (Get-Item -LiteralPath $sourcePath).FullName.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+
+    Get-ChildItem -LiteralPath $sourcePath -Force -Recurse |
+        Where-Object { -not (Test-IsExcludedPath -Path $_.FullName -RootPath $sourceFullPath) } |
+        ForEach-Object {
+            $relativeChildPath = $_.FullName.Substring($sourceFullPath.Length).TrimStart([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+            $childDestination = Join-Path $destinationPath $relativeChildPath
+
+            if ($_.PSIsContainer) {
+                New-Item -ItemType Directory -Path $childDestination -Force | Out-Null
+            } else {
+                $childDestinationDirectory = Split-Path -Parent $childDestination
+                New-Item -ItemType Directory -Path $childDestinationDirectory -Force | Out-Null
+                Copy-Item -LiteralPath $_.FullName -Destination $childDestination -Force
+            }
+        }
+}
+
+function Copy-TemplateFile {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RelativePath
+    )
+
+    $sourcePath = Join-Path $sourceRoot $RelativePath
+    if (-not (Test-Path -LiteralPath $sourcePath)) {
+        return
+    }
+
+    Copy-Item -LiteralPath $sourcePath -Destination $targetRoot -Force
+}
+
+function Test-IsExcludedPath {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+
+        [Parameter(Mandatory = $true)]
+        [string]$RootPath
+    )
+
+    $relativePath = $Path.Substring($RootPath.Length).TrimStart([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    $segments = $relativePath -split '[\\/]'
+
+    foreach ($segment in $segments) {
+        if ($excludedNames -contains $segment) {
+            return $true
+        }
+    }
+
+    return $false
+}
+
+function Test-IsTextTemplateFile {
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.IO.FileInfo]$File
+    )
+
+    if ($textFileNames -contains $File.Name) {
+        return $true
+    }
+
+    return $textFileExtensions -contains $File.Extension
+}
+
+function Rename-TemplateProject {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RootPath
+    )
+
+    $elapsed = [System.Diagnostics.Stopwatch]::StartNew()
+    Write-Host "[$RootPath] Start rename directories..."
+
+    Get-ChildItem -LiteralPath $RootPath -Force -Recurse -Directory |
+        Where-Object {
+            $_.Name.Contains($oldCompanyName) -or $_.Name.Contains($oldProjectName)
+        } |
+        Sort-Object { $_.FullName.Length } -Descending |
+        ForEach-Object {
+            $newDirectoryName = $_.Name.Replace($oldCompanyName, $CompanyName).Replace($oldProjectName, $ProjectName)
+            Rename-Item -LiteralPath $_.FullName -NewName $newDirectoryName
+            Write-Host "directory $($_.FullName)"
+        }
+
+    Write-Host "[$RootPath] Start replace file content and rename files..."
+
+    Get-ChildItem -LiteralPath $RootPath -Force -Recurse -File |
+        Where-Object { $excludedNames -notcontains $_.Name -and (Test-IsTextTemplateFile -File $_) } |
+        ForEach-Object {
+            $fileText = [System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8)
+            $newFileText = $fileText.Replace($oldCompanyName, $CompanyName).Replace($oldProjectName, $ProjectName)
+
+            if ($newFileText -ne $fileText) {
+                [System.IO.File]::WriteAllText($_.FullName, $newFileText, [System.Text.UTF8Encoding]::new($false))
+                Write-Host "file(change text) $($_.FullName)"
+            }
+        }
+
+    Get-ChildItem -LiteralPath $RootPath -Force -Recurse -File |
+        Where-Object { $excludedNames -notcontains $_.Name } |
+        Sort-Object { $_.FullName.Length } -Descending |
+        ForEach-Object {
+            if ($_.Name.Contains($oldCompanyName) -or $_.Name.Contains($oldProjectName)) {
+                $newFileName = $_.Name.Replace($oldCompanyName, $CompanyName).Replace($oldProjectName, $ProjectName)
+                Rename-Item -LiteralPath $_.FullName -NewName $newFileName
+                Write-Host "file(change name) $($_.FullName)"
+            }
+        }
+
+    $remainingPlaceholders = Get-ChildItem -LiteralPath $RootPath -Force -Recurse -File |
+        Where-Object { $excludedNames -notcontains $_.Name -and (Test-IsTextTemplateFile -File $_) } |
+        Select-String -Pattern $oldCompanyName, $oldProjectName -SimpleMatch
+
+    if ($remainingPlaceholders) {
+        $remainingSummary = $remainingPlaceholders |
+            Select-Object -First 20 |
+            ForEach-Object { "$($_.Path):$($_.LineNumber)" }
+
+        throw "Template placeholders remain after rename:`n$($remainingSummary -join [Environment]::NewLine)"
+    }
+
+    $elapsed.Stop()
+    Write-Host "[$RootPath] Total Time Cost: $($elapsed.Elapsed)"
+}
+
+Assert-TemplateInput
+
+Write-Host "Start copy template..."
+Write-Host "The New Project: $newRoot"
+
+New-Item -ItemType Directory -Path $targetRoot | Out-Null
+
+@("src", "test", "etc", "manifests") | ForEach-Object {
+    Copy-TemplateDirectory -RelativePath $_
+}
+
+@(
+    ".dockerignore",
+    ".gitattributes",
+    ".gitignore",
+    ".gitlab-ci.yml",
+    ".prettierrc",
+    "AbpZero.sln",
+    "AbpZero.sln.DotSettings",
+    "Dockerfile",
+    "LICENSE",
+    "NuGet.Config",
+    "README.md",
+    "add-migration.ps1",
+    "add-migration.sh",
+    "azure-pipelines.yml",
+    "remove-migration.ps1"
+) | ForEach-Object {
+    Copy-TemplateFile -RelativePath $_
+}
+
+Rename-TemplateProject -RootPath $targetRoot
